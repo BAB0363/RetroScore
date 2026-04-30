@@ -2,12 +2,14 @@ const canvas = document.getElementById('gameCanvas');
 const ctx = canvas.getContext('2d');
 const ui = document.getElementById('ui');
 
-// Configuration Web Audio API (Carillons Pentatoniques)
+// Configuration Web Audio API
 let audioCtx;
 const pentatonicScale = [261.63, 293.66, 329.63, 392.00, 440.00, 523.25, 587.33, 659.25, 783.99, 880.00];
 
 function playNote() {
-    if (!audioCtx) return;
+    // Évite les erreurs si l'audio n'est pas encore initialisé
+    if (!audioCtx || audioCtx.state === 'suspended') return;
+    
     const osc = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
     osc.connect(gain);
@@ -17,17 +19,16 @@ function playNote() {
     const freq = pentatonicScale[Math.floor(Math.random() * pentatonicScale.length)];
     osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
     
-    gain.gain.setValueAtTime(0.1, audioCtx.currentTime); // Volume doux
+    gain.gain.setValueAtTime(0.1, audioCtx.currentTime); 
     gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.5);
     
     osc.start();
     osc.stop(audioCtx.currentTime + 0.5);
 }
 
-// Variables du jeu
 let arena, balls = [], isRunning = false, isFinished = false;
 const ballRadius = 6;
-let currentHue = 180; // On commence sur du Cyan
+let currentHue = 180;
 
 function resizeCanvas() {
     canvas.width = window.innerWidth;
@@ -42,7 +43,6 @@ class Ball {
         this.x = x;
         this.y = y;
         this.radius = ballRadius;
-        // Vitesse initiale aléatoire
         const angle = Math.random() * Math.PI * 2;
         const speed = 3 + Math.random() * 2;
         this.dx = Math.cos(angle) * speed;
@@ -55,24 +55,19 @@ class Ball {
         this.x += this.dx;
         this.y += this.dy;
 
-        // Collision avec le cercle (arène)
         const distToCenter = Math.hypot(this.x - arena.x, this.y - arena.y);
         if (distToCenter + this.radius >= arena.radius) {
-            // Recalcul du vecteur de rebond circulaire
             const nx = (this.x - arena.x) / distToCenter;
             const ny = (this.y - arena.y) / distToCenter;
             
-            // Empêcher la balle de sortir
             const overlap = (distToCenter + this.radius) - arena.radius;
             this.x -= nx * overlap;
             this.y -= ny * overlap;
 
-            // Réflexion : V' = V - 2(V.N)N
             const dotProduct = this.dx * nx + this.dy * ny;
             this.dx -= 2 * dotProduct * nx;
             this.dy -= 2 * dotProduct * ny;
             
-            // Légère accélération au fil du temps
             this.dx *= 1.01;
             this.dy *= 1.01;
         }
@@ -89,13 +84,14 @@ class Ball {
     }
 }
 
-// Ajoute une balle au centre
-function spawnBall() {
-    currentHue = (currentHue + 5) % 360; // Évolution des couleurs dans l'arc-en-ciel
-    balls.push(new Ball(arena.x, arena.y, currentHue));
+// L'ancienne fonction a été remplacée par celle-ci pour inclure un décalage (offset)
+function spawnBall(x, y) {
+    currentHue = (currentHue + 5) % 360; 
+    const offsetX = (Math.random() - 0.5) * 20;
+    const offsetY = (Math.random() - 0.5) * 20;
+    balls.push(new Ball(x + offsetX, y + offsetY, currentHue));
 }
 
-// Vérifie les collisions entre toutes les balles
 function checkBallCollisions() {
     let newBallsNeeded = 0;
     
@@ -105,10 +101,10 @@ function checkBallCollisions() {
             const b2 = balls[j];
             const dx = b1.x - b2.x;
             const dy = b1.y - b2.y;
-            const distance = Math.hypot(dx, dy);
+            // On s'assure que la distance n'est jamais 0 pour éviter le NaN
+            const distance = Math.max(Math.hypot(dx, dy), 0.01); 
 
             if (distance < b1.radius + b2.radius) {
-                // Anti-chevauchement
                 const overlap = (b1.radius + b2.radius - distance) / 2;
                 const nx = dx / distance;
                 const ny = dy / distance;
@@ -117,7 +113,6 @@ function checkBallCollisions() {
                 b2.x -= nx * overlap;
                 b2.y -= ny * overlap;
 
-                // Échange des vélocités (rebond)
                 const tempDx = b1.dx;
                 const tempDy = b1.dy;
                 b1.dx = b2.dx;
@@ -131,17 +126,22 @@ function checkBallCollisions() {
         }
     }
 
-    // On limite la création pour éviter de figer le navigateur instantanément
-    // On ne crée pas plus de 5 balles par frame pour garder de la fluidité
-    const spawnLimit = Math.min(newBallsNeeded, 5);
-    for(let i=0; i<spawnLimit; i++) spawnBall();
+    const spawnLimit = Math.min(newBallsNeeded, 3);
+    for(let i = 0; i < spawnLimit; i++) {
+        spawnBall(arena.x, arena.y);
+    }
 }
 
 function initGame() {
-    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    // Initialisation plus robuste de l'audio
+    if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume();
+    } else if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    
     balls = [];
     currentHue = 180;
-    // Les deux balles de départ
     balls.push(new Ball(arena.x - 50, arena.y, currentHue));
     balls.push(new Ball(arena.x + 50, arena.y, currentHue));
     
@@ -156,11 +156,9 @@ function initGame() {
 function animate() {
     if (!isRunning) return;
 
-    // Effet de traînée
     ctx.fillStyle = 'rgba(0, 0, 0, 0.2)';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    // Dessiner l'arène
     ctx.beginPath();
     ctx.arc(arena.x, arena.y, arena.radius, 0, Math.PI * 2);
     ctx.strokeStyle = '#fff';
@@ -177,15 +175,13 @@ function animate() {
 
     checkBallCollisions();
 
-    // Condition de fin : Saturation (environ 1500 balles selon la taille de l'écran)
     const totalBallArea = balls.length * Math.PI * (ballRadius ** 2);
     const arenaArea = Math.PI * (arena.radius ** 2);
     
-    if (totalBallArea > arenaArea * 0.65) { // 65% de remplissage mathématique = saturation visuelle totale
+    if (totalBallArea > arenaArea * 0.65) {
         isFinished = true;
         isRunning = false;
         
-        // Flash blanc final
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         
@@ -200,7 +196,6 @@ function animate() {
     requestAnimationFrame(animate);
 }
 
-// Lancement au clic
 document.addEventListener('click', () => {
     if (!isRunning) initGame();
 });
